@@ -1,0 +1,360 @@
+---
+title: "Estadística Espacial-Spatial point Patterns"
+abstract: |  
+     Trabajo 3
+subtitle: "Más allá de los mapas está la historia. La estadística espacial te 
+  ayuda a contar la tuya a través de los datos."
+title-block-banner: true
+title-slide-style: pandoc
+author:
+  - name: Carmen Daniela Zabaleta Cardeño
+    email: czabaleta@unal.edu.co
+  - name: Juan Gabriel Carvajal Negrete
+    email: jucarvajaln@unal.edu.co
+institute: "Departamento de Estadística - UNALMED"  
+date-modified: last-modified
+date: "`r Sys.Date()`"
+format: 
+  html:
+    theme: # Tema del documento
+      light: minimal
+    self-contained: true # HTNLM independiente  
+    anchor-sections: false # sombolo allado de titulos 
+    smooth-scroll: true # desplazamineto suave
+    toc: true # opciones tabla de contenido 
+    toc-location: left
+    toc-title: "Tabla De Contenido"
+    #toc-expand: false # Tabla flotante
+    code-fold: show # Opciones para el codigo
+    code-overflow: scroll # Desbordaminto de codigo
+    code-tools: 
+      source: false
+      toggle: true
+    highlight-style: a11y # Opciones de colore de codigo
+    code-block-bg: "#fbfcfc"
+    code-block-border-left: "#31BAE9"
+    code-copy: hover
+  pdf: default    # otro formato
+lang: es  # Lenguaje 
+lightbox: true # vista de imagenes al dar click
+df-print: kable # salida de tablas 
+editor_options: 
+  chunk_output_type: console # Mostrar saldias de graficas en plots
+execute: # Opciones de chunk
+  comment: false
+  fig-aling: center
+---
+
+```{r}
+#| warning: false
+#| message: false
+require(htmlwidget)
+library(raster)
+library(plotly)
+library(RSocrata)
+library(tidyverse)
+library(lubridate)
+library(tidygeocoder)
+library(sf)
+library(tmap)
+library(spatstat)
+library(htmlwidgets)
+library(dplyr)
+library(mapview)
+library(magrittr)
+library(rasterVis)
+require(spatstat.explore)
+source("Funciones_propias_ppp.R", encoding = "UTF-8")
+```
+
+# Contextualización
+
+Accidentalidad es un problema ampliamente extendido en todo el mundo, que resulta en pérdidas que van desde daños materiales hasta la pérdida de vidas humanas. Por lo tanto, es de gran importancia entender cómo se comporta este fenómeno para poder tomar decisiones que reduzcan su incidencia.
+
+La naturaleza de la accidentalidad es aleatoria, pero esto no significa que no se pueda controlar. La experiencia ha demostrado que en diferentes ciudades existen áreas con una mayor concentración de accidentes que otras, principalmente debido a la congestión del tráfico.
+
+Al abordar el tema de la ocurrencia de accidentes en una ciudad en particular, la distribución de Poisson y los procesos puntuales de Poisson resultan ser herramientas adecuadas para explicar este fenómeno
+
+# Obtención de la base de datos:
+
+La obtención de la base de datos se llevó a cabo seleccionando la ciudad de Barranquilla como objeto de estudio. Los datos fueron extraídos de la página de datos abiertos de Colombia, específicamente de la sección de "Accidentalidad en Barranquilla" (disponible en el enlace proporcionado: [Accidentalidad en Barranquilla](https://www.datos.gov.co/Transporte/Accidentalidad-en-Barranquilla/yb9r-2dsi/data)).
+
+La base de datos contiene una amplia variedad de variables relacionadas con los accidentes, pero para este estudio en particular, se seleccionaron únicamente aquellas variables relevantes para el análisis de patrones puntuales. Estas variables incluyen el lugar del accidente (dirección), la fecha de ocurrencia y la gravedad del accidente.
+
+A continuación, se presenta la estructura de los datos obtenidos:
+
+-   Lugar del accidente (dirección): Esta variable indica la ubicación precisa donde tuvo lugar el accidente en Barranquilla. Proporciona información sobre la calle, la carrera y el número de la dirección.
+
+-   Fecha de ocurrencia: Esta variable registra la fecha exacta en la que se produjo el accidente, incluyendo el día, el mes y el año.
+
+-   Gravedad del accidente: Esta variable indica la gravedad del accidente, clasificándola en diferentes categorías, como leves, moderados o graves. Esta clasificación se basa en la magnitud de los daños materiales y las lesiones sufridas por las personas involucradas.
+
+Estos datos permitirán analizar los patrones espaciales y temporales de los accidentes en Barranquilla, utilizando herramientas como la distribución de Poisson y los procesos puntuales de Poisson.
+
+# Pregunta de interés
+
+¿Existen patrones espaciales significativos en la distribución de accidentes de tránsito en la ciudad de Barranquilla?
+
+```{r}
+accidentes <- read.socrata("https://www.datos.gov.co/resource/yb9r-2dsi.json") %>%
+    mutate(fecha = ymd(as.Date(fecha_accidente))) %>%
+    select(12, 3:5) %>%
+    filter(year(fecha) == 2021)
+
+knitr::kable(head(accidentes, 10),
+             col.names = c("Fecha", "Gravedad del accidentes",
+                           "Clase de accidentes", "Sitio accidente"))
+accidentes %>% dim()
+```
+
+# Geocodificación de las direcciones
+
+Es necesario realizar modificaciones en la base de datos seleccionada, ya que no incluye las ubicaciones precisas de los accidentes en términos de coordenadas de longitud y latitud, o en proyección UTM. Para abordar este problema, se utiliza la función `geo()` del paquete `tidygeocoder`, que permite convertir las direcciones de los accidentes en coordenadas de longitud y latitud.
+
+Mediante el uso de la función `geo()`, se aplicará un proceso de geocodificación a las direcciones de los accidentes registradas en la base de datos. Este proceso asignará coordenadas geográficas específicas a cada dirección, lo que permitirá tener una ubicación precisa de cada accidente en términos de longitud y latitud.
+
+Al utilizar el paquete `tidygeocoder` y su función `geo()`, se facilita el proceso de geocodificación de las direcciones, lo que ayudará a enriquecer la base de datos con información espacial relevante. Una vez que se hayan obtenido las coordenadas de longitud y latitud para cada accidente, se podrá realizar un análisis más detallado y preciso de los patrones espaciales de la accidentalidad en Barranquilla.
+
+```{r eval=FALSE, include=TRUE}
+direcciones <- paste(accidentes$sitio_exacto_accidente, ", Barranquilla, Colombia", sep = "")
+localizaciones <- geo(address = direcciones, method = "arcgis")
+write.csv(localizaciones, file = "accidentes.csv", row.names = F)
+```
+
+Luego de obtener las coordenadas en longitud - latitud, se realiza una proyección de coordenadas geograficas a planas utilizando las funciones del paquete `sf` y se obtienen los siguientes resultados:
+
+```{r message=FALSE, warning=FALSE,results='hide'}
+bqlla <- st_read('bqlla.geojson')%>%
+  st_transform(crs = 3857)
+bqlla %>% class()
+coordenadas <- read.csv("accidentes.csv")
+
+# Se toman 1as primeras 4700 filas para no tener que regenerar el csv
+# de localizaciones
+accidentes_sf <- cbind(accidentes, coordenadas[, 2:3]) %>%
+  st_as_sf(coords = c('long', 'lat')) %>%
+  st_set_crs(value = 4326) %>%
+  st_transform(crs = 3857) %>%
+  st_intersection(bqlla) %>% 
+  filter(gravedad_accidente == "Con heridos") %>% 
+  select(-fecha, -gravedad_accidente)
+
+```
+
+```{r}
+knitr::kable(head(accidentes_sf[, c(1:2, 8)], 10))
+```
+
+# Gráfico de las localizaciones
+
+```{r}
+#mapview(accidentes_sf$,
+        #legend = TRUE,
+        #label = accidentes$sitio_exacto_accidente)
+
+mapview(accidentes_sf,
+         zcol = "clase_accidente",  # Agrupar por tipo de accidente
+         palette = "Set1",
+         popup = paste0("Tipo de accidente: ", accidentes_sf$tipo_accidente),
+         layer.name = "Accidentes de Tránsito",
+          map.types = "Esri.NatGeoWorldMap") 
+```
+
+# Construccion del objeto ´PPP´
+
+```{r message=FALSE, warning=FALSE, fig.height=8}
+# Definiendo el patron puntual de los datos
+datos_ppp <- ppp(x = st_coordinates(accidentes_sf)[, 1],
+             y = st_coordinates(accidentes_sf)[, 2],
+             window = as.owin(W = bqlla))
+```
+
+```{r}
+unitname(datos_ppp) <- "meters"
+
+koords = c(1222612, 1238980)
+datos_ppp$window$yrange = koords
+
+par(mar = c(0, 0, 1.5, 1.5),
+    cex.main = 2)
+
+plot(datos_ppp,main = "Accidentes en Barranquilla (2021)",
+     col= "white",
+     border="black")
+points(datos_ppp,
+       col = "#de0a31")
+```
+
+# Puntos dentro y fuera de la región de estudio
+
+```{r}
+points_intersect <- lengths(st_intersects(bqlla, accidentes_sf)) > 0 
+
+plot(bqlla$geometry,main="Accidentes en Barranquilla (2021)")
+points(as(accidentes_sf, "Spatial"))
+plot(bqlla[!points_intersect, ]$geometry, 
+       col = "red", cex = 3, pch = 3, add = T)
+```
+
+# Intensidad
+
+La intensidad es la densidad promedio de puntos o, en otras palabras, el número esperado de puntos por unidad de área. La intensidad puede ser constante (uniforme) o puede variar de un lugar a otro (no uniforme u heterogénea). Un enfoque para evaluar la intensidad es dividir el área de estudio en cuadrantes y contar el número de puntos que caen en cada cuadrante. Si los puntos tienen una intensidad uniforme y son completamente aleatorios, entonces los conteos de cuadrantes deben ser números aleatorios de Poisson con medias constantes.
+
+```{r}
+par(mar = c(0, 0, 1.5, 1.5),
+    cex.main = 2)
+
+qc_locations <- quadratcount(datos_ppp, nx = 7, ny = 3)
+plot(datos_ppp, pch = 3, cex = 0.6,main = "Accidentes en Barranquilla (2021)")
+plot(qc_locations, add = TRUE, textargs = list(col = "red"))
+```
+
+# Prueba $\chi^2$
+
+Adicional a los conteos del número de accidentes en cada uno de los sectores definidos previamente, se usa la prueba $\chi^2$ para contrastar:
+
+$$
+\begin{cases}
+H_0: Patrón \: completamente \: aleatorio \\
+H_1: Patrón \: no \: aleatorio  \end{cases}
+$$ A continuación se muestra el resultado obtenido
+
+```{r warning = F}
+quadrat.test(qc_locations)
+```
+
+El valor p muy bajo indica que la intensidad no es constante. Tal proceso de puntos se denomina proceso de Poisson inhomogéneo (IPP).
+
+Previamente se verifico que el número de accidentes en la ciudad tiene intensidad inhomogénea, en esta sección el propósito es estimar dicha función ya sea con metodología paramétrica y no paramétrica
+
+# Kernel density plot (2-D)
+
+::: panel-tabset
+# Método de selección Scott
+
+```{r fig.align='center',fig.width=12,fig.height=8}
+ds <- density.ppp(datos_ppp,sigma = bw.scott(datos_ppp))
+plot(ds,main=paste0("Accidentes 2021, ","Sigma: ",786.1872))
+plot(datos_ppp,add=TRUE,cex=0.28)
+```
+
+# Método de selección Digglec (Validacion cruzada)
+
+```{r fig.align='center',fig.width=12,fig.height=8}
+ds1 <- density.ppp(datos_ppp,sigma = bw.diggle(datos_ppp))
+plot(ds1,main=paste0("Accidentes 2021, ","Sigma: ",3.968906 ))
+plot(datos_ppp,add=TRUE,cex=0.28)
+```
+
+# Método de selección de Croni
+
+```{r fig.align='center',fig.width=12,fig.height=8}
+ds2 <- density.ppp(datos_ppp,sigma = bw.CvL(datos_ppp))
+plot(ds2,main=paste0("Accidentes 2021, ","Sigma: ",1015.703  ))
+plot(datos_ppp,add=TRUE,cex=0.28)
+```
+:::
+
+# Ajustando un proceso poisson
+
+El ajuste de dichos es modelos es sensible a la escala de medición de las ubicaciones; debido a que las ubicaciones se encuentran en metros (los cuales son números muy grandes) es necesario cambiar la escala de medición por una más "pequeña" para evitar problemas de singularidad matricial por lo que se convierten los metros en kilómetros.
+
+```{r  echo=FALSE}
+# Reescalando los objetos ppp para ajustar los modelos
+datos_ppp_km <- rescale(datos_ppp, 1000)
+unitname(datos_ppp_km) <- c("km", "kilometers")
+```
+
+::: panel-tabset
+# Lineal en $x$
+
+$$
+\lambda(x,y) = \exp(\beta_0 + \beta_1x)
+$$
+
+```{r echo=FALSE}
+base_loc <- ppm(datos_ppp_km ~ x)
+base_loc %>% coef()
+
+par(mfrow=c(1,2),mar=c(0,1.5,2,0),cex.main=0.8) 
+plot(predict(base_loc), main = "Número de accidentes")
+plot(datos_ppp_km, add = T, cex = 0.3)
+graf=diagnose.ppm(base_loc, which = "smooth", 
+             main = "Residuales suavizados")
+```
+
+# Log-linear Model
+
+$$
+\lambda(x,y) = \exp(\beta_0 + \beta_1 x + \beta_2 y)
+$$
+
+```{r echo=FALSE}
+loglin_loc <- ppm(datos_ppp_km ~ x + y)
+coef(loglin_loc)
+
+par(mfrow=c(1,2),mar=c(0,1.5,2,0),cex.main=0.8) 
+plot(predict(loglin_loc), main = "Número de accidentes")
+plot(datos_ppp_km, add = T, cex = 0.3)
+graf=diagnose.ppm(loglin_loc, which = "smooth", 
+             main = "Residuales suavizados")
+
+```
+
+# The log-quadratic model
+
+$\lambda(x,y) = \exp(\beta_0 + \beta_1x + \beta_2y + \beta_3x^2 + \beta_4y^2 + \beta_5xy)$
+
+```{r echo=FALSE}
+logquad_loc <- ppm(datos_ppp_km ~ polynom(x, y, 2))
+coef(logquad_loc)
+
+par(mfrow=c(1,2),mar=c(0,1.5,2,0),cex.main=0.8) 
+plot(predict(logquad_loc), main = "Número de accidentes")
+plot(datos_ppp_km, add = T, cex = 0.3)
+graf=diagnose.ppm(logquad_loc, which = "smooth", 
+             main = "Residuales suavizados")
+```
+
+# Cuadratico en $x$ y $y$
+
+$$
+\log\ \lambda(x,y) = \beta_0 + \beta_1 x + \beta_2 y + \beta_{11} x^2 + \beta_{22} y^2
+$$
+
+```{r echo=FALSE}
+log_lin_xy_cuad <- ppm(datos_ppp_km, ~ x + I(x^2) + y + I(y^2))
+coef(log_lin_xy_cuad)
+par(mfrow=c(1,2),mar=c(0,1.5,2,0),cex.main=0.8) 
+plot(predict(log_lin_xy_cuad), main = "Número de accidentes")
+plot(datos_ppp_km, add = T, cex = 0.3)
+graf=diagnose.ppm(logquad_loc, which = "smooth", 
+             main = "Residuales suavizados")
+```
+:::
+
+```{r}
+m <- matrix(c(AIC(logquad_loc),AIC(log_lin_xy_cuad)),ncol=1,byrow = TRUE)
+rownames(m) <- c("logquad_loc","log_lin_xy_cuad")
+colnames(m) <- c("AIC")
+m %>% kableExtra::kable()
+```
+
+**El modelo que mejor se ajusta es el log-quadratic** $x$ e $y$ con interacción al presentar la menor escala de residuales de todos los considerados y por el criterio de AIC.
+
+
+# Tipo de estructura
+
+```{r cache=TRUE}
+plot(allstats(datos_ppp_km),main="Analisis")
+```
+
+```{r cache=TRUE,eval=FALSE}
+E <- envelope(Y = datos_ppp_km, fun = Kest, nsim = 20, nrank = 1)
+```
+
+```{r fig.align='center',fig.width=12,fig.height=8,eval=FALSE}
+plot(E, main = "Pointwise Envelopes")
+```
+
+
